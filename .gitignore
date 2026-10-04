@@ -1,0 +1,7 @@
+.env
+.venv/*
+!.venv/.gitignore
+!.venv/src/
+!.venv/src/**
+.venv/src/**/__pycache__/
+.venv/src/**/*.py[cod]

@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "deep_agent": "./.venv/src/deep_agent.py:graph"
+  },
+  "env": ".env"
+}
