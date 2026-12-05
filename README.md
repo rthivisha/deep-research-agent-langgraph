@@ -15,39 +15,67 @@ The graph is registered as `deep_agent` in `langgraph.json`. Its top-level workf
 
 ## Tracing and Output
 
-### LangGraph trace
+### How the graph works
 
-The screenshot below shows the top-level graph flow: the workflow starts at `create_analysts`, pauses for human feedback, and resumes once the analysts are approved.
+The research graph is built as a LangGraph `StateGraph`. It first generates analyst personas from the input `topic` and `max_analysts`, then pauses at a human-feedback interrupt. If you approve the proposed analysts, LangGraph dispatches one interview subgraph per analyst using `Send`, so interviews can run in parallel. If you provide feedback instead, the graph returns to analyst creation and pauses again with the revised list.
+
+When the interviews finish, the graph starts three report-writing branches: findings, introduction, and conclusion. `finalize_report` combines those branches into `final_report`. A structured review then either ends the run when the report is approved or sends it through `revise_report` and another review, within the configured revision limit.
+
+### Top-level graph trace
 
 ```mermaid
 flowchart TD
-    A([__start__]) --> B[create_analysts]
-    B --> C[human_feedback_node]
-    C --> D([__end__])
+    S([START]) --> A[create_analysts]
+    A --> H[human_feedback<br/>interrupt for approval]
+    H -- feedback / regenerate --> A
+    H -- approved: Send per analyst --> I[conduct_interview<br/>parallel analyst workers]
+    I --> R[write_report]
+    I --> IN[write_introduction]
+    I --> C[write_conclusion]
+    R --> F[finalize_report]
+    IN --> F
+    C --> F
+    F --> V[review_report]
+    V -- approved --> E([END])
+    V -- needs revision --> RV[revise_report]
+    RV --> V
 ```
 
-After the human-feedback interrupt is resumed, the trace records state updates such as `human_feedback`, `research_topic`, and `list_of_analysts`. The `max_analysts` value controls how many analyst personas are created.
+Each `conduct_interview` worker runs its own subgraph. It asks a question, searches for sources twice, generates an answer, and either asks a follow-up or saves the interview and writes that analyst's section:
 
-### Analyst planning output
+```mermaid
+flowchart TD
+    S([START]) --> Q[ask_question]
+    Q --> W[search_web]
+    W --> W2[search_web2]
+    W2 --> A[answer_question]
+    A -- turns remain --> Q
+    A -- turn limit reached --> SI[save_interview]
+    SI --> WS[write_section]
+    WS --> E([END])
+```
 
-The created analyst state is structured as a list of objects. Each analyst includes a description, name, and role:
+### Example analyst output
 
-```text
-human_feedback: "give 2 analyst"
-research_topic: langgraph
+For example, with a topic about Chinese dramas and `max_analysts: 2`, the analyst-generation node may return personas like these. Actual names and descriptions are generated for each run and can vary:
 
-list_of_analysts:
-  - description: "Focuses on LangGraph's core architecture, state management, and orchestration."
-    name: "Dr. Elena Vance"
-    role: "State Management & Persistence Specialist"
-  - description: "Focuses on deployment, persistence, monitoring, scaling, and enterprise operations."
-    name: "Marcus Chen"
-    role: "Enterprise Architecture & Scalability Lead"
-
+```yaml
+topic: Chinese dramas
 max_analysts: 2
+analysts:
+  - name: Mei Lin
+    role: Cultural and Narrative Analyst
+    description: >-
+      Focuses on the deep-rooted traditional values, historical accuracy, and
+      evolving storytelling tropes in modern and period Chinese dramas.
+  - name: Alex Chen
+    role: Global Market and Streaming Trends Analyst
+    description: >-
+      Investigates the international expansion, monetization strategies,
+      streaming platform metrics, and global fandom demographics of Chinese dramas.
 ```
 
-LangGraph traces this state transition in the `creating_analyst` node. Providing feedback during the interrupt can regenerate the analyst list, with the new feedback and updated personas recorded in the trace.
+The analyst list is shown at the human-review step. Approving it starts the parallel interview workers; providing editorial feedback regenerates the personas. In the graph state, the corresponding input and output fields are `topic`, `max_analysts`, `human_analyst_feedback`, and `analysts`.
 
 ## Step-By-Step Workflow
 
