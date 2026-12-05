@@ -1,8 +1,8 @@
 # Deep Research Agent with LangGraph
 
-A human-supervised research workflow that turns a topic into a sourced Markdown report. It creates focused analyst personas, lets a person review those personas, runs an interview and web-research [...]
+A human-supervised research workflow that turns a topic into a sourced Markdown report. It creates focused analyst personas, lets a person review those personas, runs interview and web-research turns for each analyst, combines the findings, and performs a structured quality review before returning the report.
 
-The graph is registered as `deep_agent` in `langgraph.json`. Its top-level workflow uses parallel analyst workers and parallel report-writing branches, with explicit conditional loops for analyst r[...]
+The graph is registered as `deep_agent` in `langgraph.json`. Its top-level workflow uses parallel analyst workers and parallel report-writing branches, with explicit conditional loops for analyst regeneration and report revision.
 
 ## What It Does
 
@@ -13,16 +13,52 @@ The graph is registered as `deep_agent` in `langgraph.json`. Its top-level workf
 - Produces a final report with an introduction, synthesized findings, conclusion, and consolidated sources.
 - Runs a structured evaluator that can request revisions before the report is returned.
 
+## Tracing and Output
+
+### LangGraph trace
+
+The screenshot below shows the top-level graph flow: the workflow starts at `create_analysts`, pauses for human feedback, and resumes once the analysts are approved.
+
+```mermaid
+flowchart TD
+    A([__start__]) --> B[create_analysts]
+    B --> C[human_feedback_node]
+    C --> D([__end__])
+```
+
+After the human-feedback interrupt is resumed, the trace records state updates such as `human_feedback`, `research_topic`, and `list_of_analysts`. The `max_analysts` value controls how many analyst personas are created.
+
+### Analyst planning output
+
+The created analyst state is structured as a list of objects. Each analyst includes a description, name, and role:
+
+```text
+human_feedback: "give 2 analyst"
+research_topic: langgraph
+
+list_of_analysts:
+  - description: "Focuses on LangGraph's core architecture, state management, and orchestration."
+    name: "Dr. Elena Vance"
+    role: "State Management & Persistence Specialist"
+  - description: "Focuses on deployment, persistence, monitoring, scaling, and enterprise operations."
+    name: "Marcus Chen"
+    role: "Enterprise Architecture & Scalability Lead"
+
+max_analysts: 2
+```
+
+LangGraph traces this state transition in the `creating_analyst` node. Providing feedback during the interrupt can regenerate the analyst list, with the new feedback and updated personas recorded in the trace.
+
 ## Step-By-Step Workflow
 
 ### 1. Plan and approve analysts
 
 1. **`create_analysts`** asks Gemini for up to `max_analysts` distinct research personas based on the topic and any human feedback. Each persona has a name, affiliation, role, and area of focus.
-2. **`human_feedback`** pauses the graph with a LangGraph interrupt and presents the proposed analysts. Approving continues the research. Other text is treated as editorial feedback; the graph reg[...]
+2. **`human_feedback`** pauses the graph with a LangGraph interrupt and presents the proposed analysts. Approving continues the research. Other text is treated as editorial feedback; the graph regenerates the analyst set and interrupts again for review.
 
 ### 2. Run analyst interviews in parallel
 
-After approval, **`initiate_all_interviews`** creates one `conduct_interview` worker for each analyst using `Send`. Each worker has its own analyst, message history, turn limit, and retrieved cont[...]
+After approval, **`initiate_all_interviews`** creates one `conduct_interview` worker for each analyst using `Send`. Each worker has its own analyst, message history, turn limit, and retrieved context.
 
 In Studio, `conduct_interview` can appear once per analyst because these workers run in parallel. That is fan-out, not a top-level cycle back to the interview stage.
 
@@ -36,7 +72,7 @@ Each `conduct_interview` worker runs this subgraph:
 6. **`save_interview`** converts the worker's complete message history into a transcript.
 7. **`write_section`** writes the analyst's memo from both the interview transcript and retrieved web context, including the analyst's area of focus.
 
-The default `max_num_turns` is `1`, so each analyst gets one expert answer unless a larger value is supplied. The interview state uses append reducers so conversation messages and search results s[...]
+The default `max_num_turns` is `1`, so each analyst gets one expert answer unless a larger value is supplied. The interview state uses append reducers so conversation messages and search results survive parallel execution.
 
 ### 3. Generate and combine report components
 
@@ -50,11 +86,11 @@ When all analyst workers finish, three independent nodes run in parallel:
 
 ### 4. Evaluate and revise the report
 
-1. **`review_report`** uses structured output to decide whether the assembled report is complete, coherent, supported by the research, and clearly cited. It also returns actionable feedback when i[...]
+1. **`review_report`** uses structured output to decide whether the assembled report is complete, coherent, supported by the research, and clearly cited. It also returns actionable feedback when improvement is needed.
 2. **`route_report_review`** ends the graph if the report is approved or the revision budget has been used. Otherwise, it routes to `revise_report`.
 3. **`revise_report`** asks Gemini to revise the complete Markdown report using the evaluator's feedback, then loops back to `review_report`.
 
-The default `max_report_revisions` is `2`. If that limit is reached while the evaluator still rejects the report, the latest report is returned with `report_review_approved` set to `false` and the[...]
+The default `max_report_revisions` is `2`. If that limit is reached while the evaluator still rejects the report, the latest report is returned with `report_review_approved` set to `false` and the latest feedback retained in state.
 
 ## Inputs And Outputs
 
@@ -92,7 +128,7 @@ To use LangGraph Studio, start the development server from the repository root w
 langgraph dev
 ```
 
-The server reads `langgraph.json`, which registers `deep_agent` and loads environment variables from `.env`. In Studio, provide at least `topic` and `max_analysts`; optionally provide `max_num_tu[...]
+The server reads `langgraph.json`, which registers `deep_agent` and loads environment variables from `.env`. In Studio, provide at least `topic` and `max_analysts`; optionally provide `max_num_turns` and `max_report_revisions`.
 
 ## Project Layout
 
